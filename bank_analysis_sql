@@ -1,0 +1,395 @@
+
+
+-- ----------------------------------------
+-- Basic data check: Negative values
+-- ----------------------------------------
+
+SELECT * 
+FROM customer_transactions 
+WHERE 
+  
+  purchases < 0 OR 
+  payments < 0 OR 
+  balance < 0 OR 
+  credit_limit < 0;
+
+-- ----------------------------------------
+-- Count total and unique customers
+-- ----------------------------------------
+
+SELECT 
+  COUNT(*) AS total_rows, 
+  COUNT(DISTINCT cust_id) AS unique_customers
+FROM customer_transactions;
+
+-- ----------------------------------------
+-- Checking Any Missing or NULL values
+-- ----------------------------------------
+
+SELECT COUNT(*) - COUNT(Cust_ID) AS missing_values 
+FROM customer_transactions;
+
+
+-- ----------------------------------------
+-- Segment customers by balance into Low, Mid, High Spenders
+-- ----------------------------------------
+
+SELECT 
+  cust_id, 
+  balance,
+  CASE 
+    WHEN balance <= 2000 THEN 'Low Spender'
+    WHEN balance <= 10000 THEN 'Mid Spender'
+    ELSE 'High Spender'
+  END AS spending_segment
+FROM customer_transactions;
+
+-- ----------------------------------------
+-- Count of customers per spending segment
+-- ----------------------------------------
+
+SELECT 
+  CASE 
+    WHEN balance <= 2000 THEN 'Low Spender'
+    WHEN balance <= 10000 THEN 'Mid Spender'
+    ELSE 'High Spender'
+  END AS spending_segment,
+  COUNT(*) AS customer_count
+FROM customer_transactions
+GROUP BY spending_segment
+ORDER BY customer_count DESC;
+
+-- ----------------------------------------
+-- Spending segmentation based on total_credit_used
+-- ----------------------------------------
+WITH credit_used AS
+(SELECT cust_id,
+  ROUND((balance / credit_limit),2) AS utilization_ratio
+FROM customer_transactions)
+
+Select Cust_ID,utilization_ratio,
+CASE WHEN utilization_ratio <0.20 THEN 'Low Utilzation'
+     WHEN utilization_ratio <0.60 THEN ' Medium Utilization'
+     ELSE 'High_Utilization'
+     END as Credit_usage
+ FROM credit_used;
+
+
+
+SELECT 
+  spending_segment, 
+  COUNT(*) AS customer_count,
+  ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 2) AS percentage_of_total
+FROM (
+  SELECT 
+    cust_id,
+    CASE 
+      WHEN balance <= 2000 THEN 'Low Spender'
+      WHEN balance <= 10000 THEN 'Mid Spender'
+      ELSE 'High Spender'
+    END AS spending_segment
+  FROM customer_transactions
+) AS segmented
+GROUP BY spending_segment
+ORDER BY percentage_of_total DESC;
+
+-- ----------------------------------------
+-- Spending segmentation based on balance (corrected thresholds)
+-- ----------------------------------------
+
+SELECT 
+  spending_segment, 
+  COUNT(*) AS customer_count,
+  ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 2) AS percentage_of_total
+FROM (
+  SELECT 
+    cust_id,
+    CASE 
+      WHEN balance <= 2000 THEN 'Low Spender'
+      WHEN balance <= 20000 THEN 'Mid Spender'
+      ELSE 'High Spender'
+    END AS spending_segment
+  FROM customer_transactions
+) AS segmented
+GROUP BY spending_segment
+ORDER BY percentage_of_total DESC;
+
+-- ----------------------------------------
+-- Maximum balance check
+-- ----------------------------------------
+
+SELECT MAX(balance) 
+FROM customer_transactions;
+
+-- ----------------------------------------
+-- Alternate version (optional threshold)
+-- ----------------------------------------
+
+SELECT 
+  spending_segment, 
+  COUNT(*) AS customer_count,
+  ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 2) AS percentage_of_total
+FROM (
+  SELECT 
+    cust_id,
+    CASE 
+      WHEN balance <= 2000 THEN 'Low Spender'
+      WHEN balance <= 10000 THEN 'Mid Spender'
+      ELSE 'High Spender'
+    END AS spending_segment
+  FROM customer_transactions
+) AS segmented
+GROUP BY spending_segment
+ORDER BY percentage_of_total DESC;
+
+-- ----------------------------------------
+-- Quick segmentation (without percentages)
+-- ----------------------------------------
+
+SELECT 
+  CASE 
+    WHEN balance <= 2000 THEN 'Low Spender'
+    WHEN balance <= 10000 THEN 'Mid Spender'
+    ELSE 'High Spender'
+  END AS spending_segment,
+  COUNT(*) AS customer_count
+FROM customer_transactions
+GROUP BY spending_segment
+ORDER BY customer_count DESC;
+
+-- ----------------------------------------
+-- View all rows
+-- ----------------------------------------
+
+SELECT * 
+FROM customer_transactions;
+
+-- ----------------------------------------
+-- Cohort Analysis: Count customers by cohort (year and month of signup)
+-- ----------------------------------------
+WITH cte1 AS (
+  SELECT 
+    cust_id,
+    signup_date,
+    EXTRACT(YEAR FROM signup_date) AS cohort_year,
+    EXTRACT(MONTH FROM signup_date) AS cohort_month,
+    TO_CHAR(signup_date, 'Month') AS month_name
+  FROM customer_transactions
+    --order by cohort_month,cohort_year
+),
+cte2 AS (
+ SELECT 
+    COUNT(cust_id) AS total_cust,
+    month_name,
+    cohort_year
+  FROM cte1
+  GROUP BY cohort_year, cohort_month, month_name
+  ORDER BY cohort_year, cohort_month
+)
+SELECT 
+  SUM(total_cust),
+  cohort_year
+FROM cte2
+GROUP BY cohort_year;
+
+-- ----------------------------------------
+-- Add usage_date column (if not added already)
+-- ----------------------------------------
+
+ALTER TABLE customer_transactions 
+ADD COLUMN usage_date DATE;
+
+-- ----------------------------------------
+-- Update usage_date with random date after signup_date
+-- ----------------------------------------
+
+UPDATE customer_transactions
+SET usage_date = signup_date + (FLOOR(RANDOM() * 100 + 1)) * INTERVAL '1 day';
+
+
+--- COHORT analysis: track active each cohort is overtime
+-- Step 1: Extract cohort and usage month
+WITH cohort_base AS (
+  SELECT
+   cust_id,
+    DATE_TRUNC('month', signup_date) AS cohort_month,
+    DATE_TRUNC('month', usage_date) AS active_month
+  FROM customer_transactions
+ -- WHERE usage_date >= signup_date -- ensure logical data
+)
+
+--Step 2: Add month number since signup (cohort age)
+, cohort_with_age AS (
+  SELECT
+    cust_id,
+    cohort_month,
+    active_month,
+    EXTRACT(MONTH FROM age(active_month, cohort_month)) AS month_number
+  FROM cohort_base
+)
+-- Step 3: Aggregate active users per cohort and month number
+SELECT
+  cohort_month,
+  month_number,
+  COUNT(DISTINCT cust_id) AS active_users
+FROM cohort_with_age
+GROUP BY cohort_month, month_number
+ORDER BY cohort_month, month_number;
+
+
+---OR
+
+WITH cohort_base AS (
+  SELECT
+    cust_id,
+    DATE_TRUNC('month', signup_date) AS cohort_month,
+    DATE_TRUNC('month', usage_date) AS active_month
+  FROM customer_transactions
+  WHERE usage_date >= signup_date
+),
+cohort_with_age AS (
+  SELECT
+    cust_id,
+    cohort_month,
+    active_month,
+    (DATE_PART('month', active_month) - DATE_PART('month', cohort_month))
+    + 12 * (DATE_PART('year', active_month) - DATE_PART('year', cohort_month)) AS month_number
+  FROM cohort_base
+)
+SELECT
+  cohort_month,
+  month_number,
+  COUNT(DISTINCT cust_id) AS active_users
+FROM cohort_with_age
+GROUP BY cohort_month, month_number
+ORDER BY cohort_month, month_number;
+
+---
+SELECT 
+  MAX(usage_date - signup_date) AS max_gap_days,
+  MIN(signup_date) AS earliest_signup,
+  MAX(usage_date) AS latest_usage
+FROM customer_transactions
+WHERE usage_date >= signup_date;
+
+---track active each cohort is overtime
+WITH cte1 as (
+select cust_id, 
+to_char(signup_date, 'yyyy-mm') as cohort_month,
+to_char(usage_date, 'yyyy-mm') as active_month,
+ 
+   usage_date-signup_date as total_days 
+from customer_transactions
+order by cust_id)
+
+Select distinct cust_id,usage_date
+from customer_transactions
+where usage_date>= current_date - interval '90 days'
+order by cust_id;
+
+---saw some dates are in future
+SELECT COUNT(*)
+FROM customer_transactions
+WHERE usage_date > CURRENT_DATE;
+--changes all future dates to current date
+UPDATE customer_transactions
+SET usage_date = CURRENT_DATE
+WHERE usage_date > CURRENT_DATE;
+
+----CHURN & RISK CLASSIFICATION
+/*identify inactive customers who haven't active in 6 plus months
+as this data has no duplicate value for customer ids ,, so not used max (usage_date), 
+if one customer has many transactions on different days and have many rows with same customer_id, 
+then before using below query, also chcek MAX(usage_date) that means latest usage date.*/
+
+--------------------------------------------------------
+-- CHURN RATE : User not active for last 6 months
+--------------------------------------------------------
+WITH Churn_rate AS (
+    SELECT COUNT(cust_id) AS churned_cust
+    FROM customer_transactions
+    WHERE usage_date < current_date - INTERVAL '365 days'
+),
+total_cust AS (
+    SELECT COUNT(cust_id) AS total_cust
+    FROM customer_transactions
+)
+SELECT 
+    churned_cust,
+    total_cust,
+    ROUND(100.0 * churned_cust / total_cust, 2) AS churn_rate_percent
+FROM 
+    Churn_rate, total_cust;
+--OR
+Select cust_id, usage_date, balance
+from customer_transactions
+WHERE usage_date< DATEADD(Month,-6,current_date);
+
+
+--CLASSIFY CUSTOMER BY RISK USING CREDIT CARD USAGE RATIO
+SELECT cust_id,
+CASE WHEN (balance/credit_limit)>0.9 THEN 'HIGH RISK'
+    WHEN (balance/credit_limit) BETWEEN 0.6 AND 0.9 THEN 'MIDIUM RISK'
+    ELSE 'LOW RISK'
+    END AS risk
+    from customer_transactions;
+
+--Checking total cutomers as per risk bracket
+WITH Risk_bracket as
+ ( SELECT cust_id,
+CASE WHEN (balance/credit_limit)>0.9 THEN 'HIGH RISK'
+    WHEN (balance/credit_limit) BETWEEN 0.6 AND 0.9 THEN 'MIDIUM RISK'
+    ELSE 'LOW RISK'
+    END AS risk
+    from customer_transactions)
+
+Select Risk,count(distinct cust_id)
+from Risk_bracket
+group by risk;
+
+--KPI REPORTING 
+SELECT * FROM customer_transactions
+
+-- Add a new column
+ALTER TABLE customer_transactions
+ADD COLUMN interest_charged DECIMAL;
+
+-- (Optional): Populate with example logic
+-- Assuming there is a column named `balance` in the table
+-- Charging 2% monthly interest on balance
+
+UPDATE customer_transactions
+SET interest_charged = ROUND(balance * 0.06, 2);
+---monthly trasaction totals & interest revenue
+
+
+SELECT 
+DATE_TRUNC('month', usage_date) as month_cohort,
+--EXTRACT(month from usage_date) as month_number,
+To_char(usage_date, 'Month') as Month_of_usage,
+To_char(usage_date, 'YYYY') as Year_of_usage,
+count(*) as total_txn,
+SUM(balance) as total_vol,
+SUM(interest_charged) as total_interest
+FROM customer_transactions
+GROUP by 1,2,3
+Order by 1;
+------------------------------------
+---Average utilization by segment
+------------------------------------
+WITH Segments as 
+(SELECT 
+  cust_id, 
+  balance,credit_limit,
+  CASE 
+    WHEN balance <= 2000 THEN 'Low Spender'
+    WHEN balance <= 10000 THEN 'Mid Spender'
+    ELSE 'High Spender'
+  END AS spending_segment
+FROM customer_transactions)
+
+Select spending_segment,
+ROUND(AVG(balance/credit_limit),2)as avg_utilization
+FROM Segments
+group by spending_segment;
+
